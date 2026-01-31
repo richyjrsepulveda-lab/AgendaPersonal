@@ -21,8 +21,8 @@ class _MarcaFormScreenState extends State<MarcaFormScreen> {
   late DateTime _fechaVencimiento;
   late TimeOfDay _horaVencimiento;
   String? _categoriaId;
-  Prioridad _prioridad = Prioridad.media;
   List<Subtarea> _subtareas = [];
+  bool _guardando = false; // ← CONTROLA si ya se tocó guardar
   
   // Config personalizada
   bool _usarConfigPersonalizada = false;
@@ -41,7 +41,6 @@ class _MarcaFormScreenState extends State<MarcaFormScreen> {
       _fechaVencimiento = widget.marca!.fechaVencimiento;
       _horaVencimiento = TimeOfDay.fromDateTime(_fechaVencimiento);
       _categoriaId = widget.marca!.categoriaId;
-      _prioridad = widget.marca!.prioridad;
       _subtareas = List.from(widget.marca!.subtareas);
       _usarConfigPersonalizada = widget.marca!.usarConfigPersonalizada ?? false;
       
@@ -70,10 +69,16 @@ class _MarcaFormScreenState extends State<MarcaFormScreen> {
       appBar: AppBar(
         title: Text(widget.marca == null ? 'Nueva Marca' : 'Editar Marca'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.save),
-            onPressed: _guardarMarca,
-          ),
+          if (_guardando)
+            const Padding(
+              padding: EdgeInsets.only(right: 16),
+              child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.save),
+              onPressed: _guardarMarca,
+            ),
         ],
       ),
       body: Form(
@@ -221,34 +226,6 @@ class _MarcaFormScreenState extends State<MarcaFormScreen> {
               ],
             ),
             const SizedBox(height: 16),
-
-            // Prioridad
-            SegmentedButton<Prioridad>(
-              segments: const [
-                ButtonSegment(
-                  value: Prioridad.baja,
-                  label: Text('Baja'),
-                  icon: Icon(Icons.low_priority),
-                ),
-                ButtonSegment(
-                  value: Prioridad.media,
-                  label: Text('Media'),
-                  icon: Icon(Icons.remove),
-                ),
-                ButtonSegment(
-                  value: Prioridad.alta,
-                  label: Text('Alta'),
-                  icon: Icon(Icons.priority_high),
-                ),
-              ],
-              selected: {_prioridad},
-              onSelectionChanged: (Set<Prioridad> newSelection) {
-                setState(() {
-                  _prioridad = newSelection.first;
-                });
-              },
-            ),
-            const SizedBox(height: 24),
 
             // Configuración personalizada de recordatorios
             _buildConfiguracionRecordatorios(),
@@ -467,6 +444,7 @@ class _MarcaFormScreenState extends State<MarcaFormScreen> {
   }
 
   Future<void> _guardarMarca() async {
+    if (_guardando) return; // ← SI YA ESTÁ GUARDANDO, NO HACER NADA
     if (!_formKey.currentState!.validate()) return;
     if (_categoriaId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -475,34 +453,19 @@ class _MarcaFormScreenState extends State<MarcaFormScreen> {
       return;
     }
 
-    final provider = context.read<MarcaProvider>();
+    setState(() {
+      _guardando = true; // ← DESACTIVAR BOTÓN INMEDIATAMENTE
+    });
 
-    if (widget.marca == null) {
-      // Crear nueva marca
-      await provider.agregarMarca(
-        titulo: _tituloController.text,
-        descripcion: _descripcionController.text.isEmpty ? null : _descripcionController.text,
-        fechaVencimiento: _fechaVencimiento,
-        categoriaId: _categoriaId!,
-        prioridad: _prioridad,
-        subtareas: _subtareas,
-        usarConfigPersonalizada: _usarConfigPersonalizada,
-        tipoRecordatorioPersonal: _usarConfigPersonalizada ? _tipoRecordatorio : null,
-        intervaloMinutosPersonal: _usarConfigPersonalizada ? _intervaloMinutos : null,
-        horaEspecificaPersonal: _usarConfigPersonalizada && _tipoRecordatorio == TipoRecordatorio.horaEspecifica
-            ? _horaEspecifica
-            : null,
-        minutosAntesPersonal: _usarConfigPersonalizada ? _minutosAntes : null,
-      );
-    } else {
-      // Editar marca existente
-      await provider.editarMarca(
-        widget.marca!.copyWith(
+    try {
+      final provider = context.read<MarcaProvider>();
+
+      if (widget.marca == null) {
+        await provider.agregarMarca(
           titulo: _tituloController.text,
           descripcion: _descripcionController.text.isEmpty ? null : _descripcionController.text,
           fechaVencimiento: _fechaVencimiento,
-          categoriaId: _categoriaId,
-          prioridad: _prioridad,
+          categoriaId: _categoriaId!,
           subtareas: _subtareas,
           usarConfigPersonalizada: _usarConfigPersonalizada,
           tipoRecordatorioPersonal: _usarConfigPersonalizada ? _tipoRecordatorio : null,
@@ -511,12 +474,39 @@ class _MarcaFormScreenState extends State<MarcaFormScreen> {
               ? _horaEspecifica
               : null,
           minutosAntesPersonal: _usarConfigPersonalizada ? _minutosAntes : null,
-        ),
-      );
-    }
+        );
+      } else {
+        await provider.editarMarca(
+          widget.marca!.copyWith(
+            titulo: _tituloController.text,
+            descripcion: _descripcionController.text.isEmpty ? null : _descripcionController.text,
+            fechaVencimiento: _fechaVencimiento,
+            categoriaId: _categoriaId,
+            subtareas: _subtareas,
+            usarConfigPersonalizada: _usarConfigPersonalizada,
+            tipoRecordatorioPersonal: _usarConfigPersonalizada ? _tipoRecordatorio : null,
+            intervaloMinutosPersonal: _usarConfigPersonalizada ? _intervaloMinutos : null,
+            horaEspecificaPersonal: _usarConfigPersonalizada && _tipoRecordatorio == TipoRecordatorio.horaEspecifica
+                ? _horaEspecifica
+                : null,
+            minutosAntesPersonal: _usarConfigPersonalizada ? _minutosAntes : null,
+          ),
+        );
+      }
 
-    if (mounted) {
-      Navigator.pop(context);
+      if (mounted) {
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      debugPrint('Error al guardar: $e');
+      if (mounted) {
+        setState(() {
+          _guardando = false; // ← SI FALLA, REACTIVAR BOTÓN
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Error al guardar, intenta de nuevo')),
+        );
+      }
     }
   }
 }

@@ -6,8 +6,7 @@ import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import '../models/models.dart';
 import '../services/database_service.dart';
 import '../providers/providers.dart';
-
-// Pantalla de Historial
+// Pantalla de Historial (AHORA ES: Marcas Finalizadas)
 class HistorialScreen extends StatefulWidget {
   const HistorialScreen({Key? key}) : super(key: key);
 
@@ -16,22 +15,47 @@ class HistorialScreen extends StatefulWidget {
 }
 
 class _HistorialScreenState extends State<HistorialScreen> {
-  late Future<List<RegistroHistorial>> _historialFuture;
+  late Future<List<Marca>> _finalizadasFuture;
 
   @override
   void initState() {
     super.initState();
-    _cargarHistorial();
+    _cargarFinalizadas();
   }
 
-  void _cargarHistorial() {
-    _historialFuture = DatabaseService.instance.getHistorial();
+  void _cargarFinalizadas() {
+    _finalizadasFuture = _obtenerFinalizadas();
+  }
+
+  Future<List<Marca>> _obtenerFinalizadas() async {
+    final db = DatabaseService.instance;
+    final marcas = await db.getMarcas();
+    final ahora = DateTime.now();
+
+    // Filtrar solo completadas
+    final completadas = marcas.where((m) => m.completada).toList();
+
+    // Auto-borrar las que pasaron 30 días
+    final paraEliminar = completadas.where((m) {
+      final diasDesdeCompletada = ahora.difference(m.fechaCreacion).inDays;
+      return diasDesdeCompletada >= 30;
+    }).toList();
+
+    for (var marca in paraEliminar) {
+      await db.deleteMarca(marca.id);
+    }
+
+    // Retornar solo las que NO se borrar
+    return completadas.where((m) {
+      final diasDesdeCompletada = ahora.difference(m.fechaCreacion).inDays;
+      return diasDesdeCompletada < 30;
+    }).toList();
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<List<RegistroHistorial>>(
-      future: _historialFuture,
+    return FutureBuilder<List<Marca>>(
+      future: _finalizadasFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
@@ -42,79 +66,162 @@ class _HistorialScreenState extends State<HistorialScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.history, size: 64, color: Colors.grey.shade400),
+                Icon(Icons.check_circle_outline, size: 64, color: Colors.grey.shade400),
                 const SizedBox(height: 16),
                 Text(
-                  'No hay historial',
+                  'No hay marcas finalizadas',
                   style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Aquí aparecerán las marcas que completes',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Colors.grey,
+                  ),
                 ),
               ],
             ),
           );
         }
 
-        final registros = snapshot.data!;
+        final marcas = snapshot.data!;
 
         return ListView.builder(
           padding: const EdgeInsets.all(16),
-          itemCount: registros.length,
+          itemCount: marcas.length,
           itemBuilder: (context, index) {
-            final registro = registros[index];
-            return _buildRegistroCard(context, registro);
+            final marca = marcas[index];
+            return _buildMarcaFinalizada(context, marca);
           },
         );
       },
     );
   }
 
-  Widget _buildRegistroCard(BuildContext context, RegistroHistorial registro) {
-    IconData icon;
-    Color color;
-
-    switch (registro.tipo) {
-      case TipoHistorial.crear:
-        icon = Icons.add_circle;
-        color = Colors.green;
-        break;
-      case TipoHistorial.editar:
-        icon = Icons.edit;
-        color = Colors.blue;
-        break;
-      case TipoHistorial.eliminar:
-        icon = Icons.delete;
-        color = Colors.red;
-        break;
-      case TipoHistorial.completar:
-        icon = Icons.check_circle;
-        color = Colors.purple;
-        break;
-      case TipoHistorial.crearCategoria:
-        icon = Icons.category;
-        color = Colors.teal;
-        break;
-      case TipoHistorial.editarCategoria:
-        icon = Icons.edit_note;
-        color = Colors.indigo;
-        break;
-      case TipoHistorial.eliminarCategoria:
-        icon = Icons.remove_circle;
-        color = Colors.orange;
-        break;
-    }
+  Widget _buildMarcaFinalizada(BuildContext context, Marca marca) {
+    final categoria = context.read<CategoriaProvider>().obtenerCategoria(marca.categoriaId);
+    final colorCategoria = categoria?.color ?? Colors.grey;
+    final diasRestantes = 30 - DateTime.now().difference(marca.fechaCreacion).inDays;
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: color.withOpacity(0.2),
-          child: Icon(icon, color: color),
-        ),
-        title: Text(registro.descripcion),
-        subtitle: Text(
-          DateFormat('dd/MM/yyyy HH:mm').format(registro.fecha),
+      margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.green.shade300, width: 2),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header
+            Row(
+              children: [
+                Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: colorCategoria,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    marca.titulo,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      decoration: TextDecoration.lineThrough,
+                      color: Colors.grey,
+                    ),
+                  ),
+                ),
+                // ✅ Icono de completada
+                const Icon(Icons.check_circle, color: Colors.green),
+                const SizedBox(width: 8),
+                // ❌ Solo borrar
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, color: Colors.red),
+                  onPressed: () => _eliminarMarcaFinalizada(context, marca),
+                ),
+              ],
+            ),
+
+            // Descripción
+            if (marca.descripcion != null) ...[
+              const SizedBox(height: 8),
+              Text(marca.descripcion!, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.grey)),
+            ],
+
+            const SizedBox(height: 12),
+
+            // Info
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                Chip(
+                  avatar: const Icon(Icons.calendar_today, size: 16),
+                  label: Text(DateFormat('dd/MM/yyyy HH:mm').format(marca.fechaVencimiento)),
+                ),
+                if (categoria != null)
+                  Chip(
+                    avatar: Icon(Icons.category, size: 16, color: colorCategoria),
+                    label: Text(categoria.nombre),
+                  ),
+                Chip(
+                  avatar: Icon(Icons.timer, size: 16, color: diasRestantes <= 5 ? Colors.red : Colors.orange),
+                  label: Text('Se borra en $diasRestantes días'),
+                ),
+              ],
+            ),
+
+            // Subtareas
+            if (marca.subtareas.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              ...marca.subtareas.map((s) => ListTile(
+                dense: true,
+                leading: Icon(
+                  s.completada ? Icons.check_box : Icons.check_box_outline_blank,
+                  color: s.completada ? Colors.green : Colors.grey,
+                ),
+                title: Text(s.titulo, style: TextStyle(
+                  decoration: s.completada ? TextDecoration.lineThrough : null,
+                  color: Colors.grey,
+                )),
+              )),
+            ],
+          ],
         ),
       ),
     );
+  }
+
+  Future<void> _eliminarMarcaFinalizada(BuildContext context, Marca marca) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Eliminar marca'),
+        content: Text('¿Estás seguro? "${marca.titulo}" se borrará para siempre.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true && context.mounted) {
+      await DatabaseService.instance.deleteMarca(marca.id);
+      setState(() {
+        _cargarFinalizadas();
+      });
+    }
   }
 }
 
@@ -551,162 +658,149 @@ class CategoriasScreen extends StatelessWidget {
   }
 
   Future<void> _editarCategoria(BuildContext context, Categoria categoria) async {
-  final nombreController = TextEditingController(text: categoria.nombre);
-  Color colorSeleccionado = categoria.color;
-  TipoRecordatorio tipoSeleccionado = categoria.tipoRecordatorio;
-  int intervaloMinutos = categoria.intervaloMinutos;
-  int minutosAntes = categoria.minutosAntes;
-  String horaEspecifica = categoria.horaEspecifica ?? '10:00';
+    final nombreController = TextEditingController(text: categoria.nombre);
+    Color colorSeleccionado = categoria.color;
+    TipoRecordatorio tipoSeleccionado = categoria.tipoRecordatorio;
+    int intervaloMinutos = categoria.intervaloMinutos;
+    int minutosAntes = categoria.minutosAntes;
+    String horaEspecifica = categoria.horaEspecifica ?? '10:00';
 
-  final resultado = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
-        title: const Text('Editar Categoría'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nombreController,
-                decoration: const InputDecoration(
-                  labelText: 'Nombre',
-                  border: OutlineInputBorder(),
+    final resultado = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('Editar Categoría'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nombreController,
+                  decoration: const InputDecoration(
+                    labelText: 'Nombre',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              ListTile(
-                title: const Text('Color'),
-                trailing: CircleAvatar(backgroundColor: colorSeleccionado),
-                onTap: () async {
-                  final color = await showDialog<Color>(
-                    context: context,
-                    builder: (_) => AlertDialog(
-                      title: const Text('Seleccionar color'),
-                      content: SingleChildScrollView(
-                        child: BlockPicker(
-                          pickerColor: colorSeleccionado,
-                          onColorChanged: (color) {
-                            Navigator.pop(context, color);
-                          },
+                const SizedBox(height: 16),
+                ListTile(
+                  title: const Text('Color'),
+                  trailing: CircleAvatar(backgroundColor: colorSeleccionado),
+                  onTap: () async {
+                    final color = await showDialog<Color>(
+                      context: context,
+                      builder: (_) => AlertDialog(
+                        title: const Text('Seleccionar color'),
+                        content: SingleChildScrollView(
+                          child: BlockPicker(
+                            pickerColor: colorSeleccionado,
+                            onColorChanged: (color) {
+                              Navigator.pop(context, color);
+                            },
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                  if (color != null) {
-                    setState(() {
-                      colorSeleccionado = color;
-                    });
-                  }
-                },
-              ),
-              const SizedBox(height: 16),
-              const Divider(),
-              const Text('Configuración de Recordatorios', 
-                style: TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              SegmentedButton<TipoRecordatorio>(
-                segments: const [
-                  ButtonSegment(
-                    value: TipoRecordatorio.constantemente, 
-                    label: Text('Constante')
-                  ),
-                  ButtonSegment(
-                    value: TipoRecordatorio.unaVez, 
-                    label: Text('Una vez')
-                  ),
-                  ButtonSegment(
-                    value: TipoRecordatorio.horaEspecifica, 
-                    label: Text('Hora')
-                  ),
-                ],
-                selected: {tipoSeleccionado},
-                onSelectionChanged: (Set<TipoRecordatorio> newSelection) {
-                  setState(() {
-                    tipoSeleccionado = newSelection.first;
-                  });
-                },
-              ),
-              const SizedBox(height: 16),
-              if (tipoSeleccionado == TipoRecordatorio.constantemente)
-                TextField(
-                  decoration: const InputDecoration(
-                    labelText: 'Intervalo (minutos)',
-                    border: OutlineInputBorder(),
-                    helperText: 'Cada cuántos minutos recordar',
-                  ),
-                  keyboardType: TextInputType.number,
-                  controller: TextEditingController(text: intervaloMinutos.toString()),
-                  onChanged: (value) {
-                    intervaloMinutos = int.tryParse(value) ?? 30;
-                  },
-                ),
-              if (tipoSeleccionado == TipoRecordatorio.unaVez)
-                TextField(
-                  decoration: const InputDecoration(
-                    labelText: 'Minutos antes del vencimiento',
-                    border: OutlineInputBorder(),
-                    helperText: 'Cuántos minutos antes avisar',
-                  ),
-                  keyboardType: TextInputType.number,
-                  controller: TextEditingController(text: minutosAntes.toString()),
-                  onChanged: (value) {
-                    minutosAntes = int.tryParse(value) ?? 10;
-                  },
-                ),
-              if (tipoSeleccionado == TipoRecordatorio.horaEspecifica)
-                ListTile(
-                  title: const Text('Hora de recordatorio'),
-                  subtitle: Text(horaEspecifica),
-                  trailing: const Icon(Icons.access_time),
-                  onTap: () async {
-                    final partes = horaEspecifica.split(':');
-                    final hora = await showTimePicker(
-                      context: context,
-                      initialTime: TimeOfDay(
-                        hour: int.parse(partes[0]),
-                        minute: int.parse(partes[1]),
-                      ),
                     );
-                    if (hora != null) {
+                    if (color != null) {
                       setState(() {
-                        horaEspecifica = '${hora.hour}:${hora.minute.toString().padLeft(2, '0')}';
+                        colorSeleccionado = color;
                       });
                     }
                   },
                 ),
-            ],
+                const SizedBox(height: 16),
+                const Divider(),
+                const Text('Configuración de Recordatorios', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                SegmentedButton<TipoRecordatorio>(
+                  segments: const [
+                    ButtonSegment(value: TipoRecordatorio.constantemente, label: Text('Constante')),
+                    ButtonSegment(value: TipoRecordatorio.unaVez, label: Text('Una vez')),
+                    ButtonSegment(value: TipoRecordatorio.horaEspecifica, label: Text('Hora')),
+                  ],
+                  selected: {tipoSeleccionado},
+                  onSelectionChanged: (Set<TipoRecordatorio> newSelection) {
+                    setState(() {
+                      tipoSeleccionado = newSelection.first;
+                    });
+                  },
+                ),
+                const SizedBox(height: 16),
+                if (tipoSeleccionado == TipoRecordatorio.constantemente)
+                  TextField(
+                    decoration: const InputDecoration(
+                      labelText: 'Intervalo (minutos)',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    controller: TextEditingController(text: intervaloMinutos.toString()),
+                    onChanged: (value) {
+                      intervaloMinutos = int.tryParse(value) ?? 30;
+                    },
+                  ),
+                if (tipoSeleccionado == TipoRecordatorio.unaVez)
+                  TextField(
+                    decoration: const InputDecoration(
+                      labelText: 'Minutos antes del vencimiento',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    controller: TextEditingController(text: minutosAntes.toString()),
+                    onChanged: (value) {
+                      minutosAntes = int.tryParse(value) ?? 10;
+                    },
+                  ),
+                if (tipoSeleccionado == TipoRecordatorio.horaEspecifica)
+                  ListTile(
+                    title: const Text('Hora de recordatorio'),
+                    subtitle: Text(horaEspecifica),
+                    trailing: const Icon(Icons.access_time),
+                    onTap: () async {
+                      final partes = horaEspecifica.split(':');
+                      final hora = await showTimePicker(
+                        context: context,
+                        initialTime: TimeOfDay(
+                          hour: int.parse(partes[0]),
+                          minute: int.parse(partes[1]),
+                        ),
+                      );
+                      if (hora != null) {
+                        setState(() {
+                          horaEspecifica = '${hora.hour}:${hora.minute.toString().padLeft(2, '0')}';
+                        });
+                      }
+                    },
+                  ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Guardar'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  if (resultado == true && context.mounted) {
-    await context.read<CategoriaProvider>().editarCategoria(
-      categoria.copyWith(
-        nombre: nombreController.text,
-        color: colorSeleccionado,
-        tipoRecordatorio: tipoSeleccionado,
-        intervaloMinutos: intervaloMinutos,
-        horaEspecifica: tipoSeleccionado == TipoRecordatorio.horaEspecifica 
-            ? horaEspecifica 
-            : null,
-        minutosAntes: minutosAntes,
       ),
     );
+
+    if (resultado == true && context.mounted) {
+      await context.read<CategoriaProvider>().editarCategoria(
+        categoria.copyWith(
+          nombre: nombreController.text,
+          color: colorSeleccionado,
+          tipoRecordatorio: tipoSeleccionado,
+          intervaloMinutos: intervaloMinutos,
+          horaEspecifica: tipoSeleccionado == TipoRecordatorio.horaEspecifica ? horaEspecifica : null,
+          minutosAntes: minutosAntes,
+        ),
+      );
+    }
   }
-}
+
   Future<void> _eliminarCategoria(BuildContext context, Categoria categoria) async {
     final confirm = await showDialog<bool>(
       context: context,
